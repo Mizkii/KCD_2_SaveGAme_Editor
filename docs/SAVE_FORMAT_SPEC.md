@@ -16,7 +16,7 @@ A KCD2 save file (`.whs`) is a structured binary container consisting of four pr
 | 0x00000004            | 4 bytes    | XML Header Length (uint32_t) |
 | 0x00000008            | N bytes    | XML Manifest UTF-8 String    |
 | 0x00000008 + N        | M bytes    | Stream of Zlib Chunks (32KB) |
-| FileSize - 64         | 64 bytes   | Checksum & Trailer Block     |
+| FileSize - Trailer    | 48 or 64 B | Trailer Block (PS5: 48, PC: 64) |
 +-------------------------------------------------------------------+
 ```
 
@@ -63,8 +63,11 @@ struct WhsChunkHeader {
 
 ---
 
-### 2.3 Trailer & Integrity Block (Last 64 Bytes)
-The last 64 bytes of every `.whs` file contain the integrity block:
+### 2.3 Trailer & Integrity Block
+
+Both formats start with the `0XBP` magic (`0x30, 0x58, 0x42, 0x50`), but the trailer size differs by platform.
+
+#### PC — 64-byte trailer
 
 ```cpp
 struct WhsTrailer {
@@ -73,7 +76,6 @@ struct WhsTrailer {
     uint8_t reserved[44];   // Null padding (0x00)
 };
 ```
-* **Magic**: `0x30, 0x58, 0x42, 0x50` (`"0XBP"`).
 * **MD5 Checksum (Verified 100%)**:
   The game validates integrity using MD5 calculated over the **entire file content up to the trailer, concatenated with the trailer where bytes 4..20 are zeroed**:
   ```python
@@ -83,6 +85,18 @@ struct WhsTrailer {
   ```
   *Tested and bit-perfectly verified against `save008.whs`, `save017.whs`, `save026.whs`, `autosave289.whs`, `permanent001.whs`, and `exit.whs`.*
 * **Reserved**: 44 bytes filled with `0x00`.
+
+#### PS5 — 48-byte trailer
+
+```cpp
+struct WhsPs5Trailer {
+    char magic[4];          // "0XBP"
+    uint8_t reserved[44];   // Null padding (0x00)
+};
+```
+* **No checksum**: PS5 saves have no MD5 field. The 16 bytes immediately before the trailer belong to the final zlib chunk, not to a hash.
+* **Detection**: if `0XBP` is not found at `FileSize - 64`, it is looked up at `FileSize - 48` and treated as a PS5 trailer.
+* **Writing**: the trailer layout of the loaded file is preserved, so PS5 saves are written back without an MD5 field.
 
 ---
 

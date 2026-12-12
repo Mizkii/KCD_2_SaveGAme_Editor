@@ -35,6 +35,7 @@ bool WhsContainer::LoadFromFile(const std::string& filePath, std::string& outErr
     m_sourcePath = filePath;
     m_payload.clear();
     m_manifestXml.clear();
+    m_hasMd5Trailer = true;
 
     std::ifstream file(filePath, std::ios::binary | std::ios::ate);
     if (!file.is_open()) {
@@ -43,7 +44,7 @@ bool WhsContainer::LoadFromFile(const std::string& filePath, std::string& outErr
     }
 
     const std::streamsize fileSize = file.tellg();
-    if (fileSize < static_cast<std::streamsize>(8 + WHS_TRAILER_SIZE)) {
+    if (fileSize < static_cast<std::streamsize>(8 + WHS_TRAILER_SIZE_PS5)) {
         outError = "File too small to be a valid KCD2 savegame (.whs)";
         return false;
     }
@@ -66,7 +67,7 @@ bool WhsContainer::LoadFromFile(const std::string& filePath, std::string& outErr
     // 2. Read XML Header Length
     uint32_t xmlLen = 0;
     memcpy(&xmlLen, fileBytes.data() + 4, 4);
-    if (8 + xmlLen + WHS_TRAILER_SIZE > fileBytes.size()) {
+    if (8 + xmlLen + WHS_TRAILER_SIZE_PS5 > fileBytes.size()) {
         outError = "Corrupted header: XML length exceeds file bounds";
         return false;
     }
@@ -77,23 +78,36 @@ bool WhsContainer::LoadFromFile(const std::string& filePath, std::string& outErr
         m_manifestXml.pop_back();
     }
 
-    // 4. Read Trailer
-    const size_t trailerOffset = fileBytes.size() - WHS_TRAILER_SIZE;
-    memcpy(&m_trailer, fileBytes.data() + trailerOffset, sizeof(WhsTrailer));
+    // 4. Read Trailer (PC is 64 bytes with MD5; PS5 is 48 bytes without MD5)
+    size_t trailerOffset = fileBytes.size() - WHS_TRAILER_SIZE;
+    uint32_t trailerMagic = 0;
+    memcpy(&trailerMagic, fileBytes.data() + trailerOffset, 4);
+    m_hasMd5Trailer = (trailerMagic == WHS_TRAILER_MAGIC);
 
-    if (m_trailer.magic != WHS_TRAILER_MAGIC) {
-        outError = "Invalid trailer magic (expected '0XBP' / 0x50425830)";
-        return false;
+    if (m_hasMd5Trailer) {
+        memcpy(&m_trailer, fileBytes.data() + trailerOffset, sizeof(WhsTrailer));
+    } else {
+        trailerOffset = fileBytes.size() - WHS_TRAILER_SIZE_PS5;
+        memcpy(&trailerMagic, fileBytes.data() + trailerOffset, 4);
+        if (trailerMagic != WHS_TRAILER_MAGIC) {
+            outError = "Invalid trailer magic (expected '0XBP' / 0x50425830)";
+            return false;
+        }
+        memset(&m_trailer, 0, sizeof(m_trailer));
+        m_trailer.magic = WHS_TRAILER_MAGIC;
+        memcpy(m_trailer.reserved, fileBytes.data() + trailerOffset + 4, sizeof(m_trailer.reserved));
     }
 
-    // 5. Verify MD5 Integrity
-    std::vector<uint8_t> fileBody(fileBytes.begin(), fileBytes.begin() + trailerOffset);
-    uint8_t calculatedMd5[16];
-    ComputeMd5(fileBody, m_trailer, calculatedMd5);
+    // 5. Verify MD5 Integrity (PC only)
+    if (m_hasMd5Trailer) {
+        std::vector<uint8_t> fileBody(fileBytes.begin(), fileBytes.begin() + trailerOffset);
+        uint8_t calculatedMd5[16];
+        ComputeMd5(fileBody, m_trailer, calculatedMd5);
 
-    if (memcmp(calculatedMd5, m_trailer.md5, 16) != 0) {
-        // Warning: Checksum mismatch, but we log and proceed to allow recovering modified saves
-        outError = "Warning: Checksum mismatch on load (file may have been modified externally)";
+        if (memcmp(calculatedMd5, m_trailer.md5, 16) != 0) {
+            // Warning: Checksum mismatch, but we log and proceed to allow recovering modified saves
+            outError = "Warning: Checksum mismatch on load (file may have been modified externally)";
+        }
     }
 
     // 6. Decompress Chunks
@@ -200,12 +214,16 @@ bool WhsContainer::SaveToFile(const std::string& filePath, bool createBackup, st
         fileBody.insert(fileBody.end(), compBuffer.begin(), compBuffer.begin() + actualCompSize);
     }
 
-    // 3. Calculate MD5 Trailer
+    // 3. Build Trailer (keep the source format: PC MD5 or PS5 no-MD5)
     WhsTrailer newTrailer;
     memset(&newTrailer, 0, sizeof(newTrailer));
     newTrailer.magic = WHS_TRAILER_MAGIC;
+    memcpy(newTrailer.reserved, m_trailer.reserved, sizeof(newTrailer.reserved));
 
-    ComputeMd5(fileBody, newTrailer, newTrailer.md5);
+    const size_t trailerSize = m_hasMd5Trailer ? WHS_TRAILER_SIZE : WHS_TRAILER_SIZE_PS5;
+    if (m_hasMd5Trailer) {
+        ComputeMd5(fileBody, newTrailer, newTrailer.md5);
+    }
 
     // 4. Write Output File
     std::ofstream out(filePath, std::ios::binary | std::ios::trunc);
@@ -215,7 +233,7 @@ bool WhsContainer::SaveToFile(const std::string& filePath, bool createBackup, st
     }
 
     out.write(reinterpret_cast<const char*>(fileBody.data()), fileBody.size());
-    out.write(reinterpret_cast<const char*>(&newTrailer), sizeof(newTrailer));
+    out.write(reinterpret_cast<const char*>(&newTrailer), trailerSize);
 
     if (!out.good()) {
         outError = "Failed while writing save data to disk";

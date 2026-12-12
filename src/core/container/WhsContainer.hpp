@@ -11,7 +11,8 @@ namespace KCD2 {
 constexpr uint32_t WHS_HEADER_MAGIC = 0xFFFFFFFF;
 constexpr uint32_t WHS_TRAILER_MAGIC = 0x50425830; // "0XBP" in little endian
 constexpr size_t WHS_CHUNK_UNCOMPRESSED_SIZE = 32768;
-constexpr size_t WHS_TRAILER_SIZE = 64;
+constexpr size_t WHS_TRAILER_SIZE = 64;      // PC: magic + MD5 + reserved
+constexpr size_t WHS_TRAILER_SIZE_PS5 = 48;  // PS5: magic + reserved, no MD5
 
 struct WhsTrailer {
     uint32_t magic = WHS_TRAILER_MAGIC;
@@ -53,6 +54,7 @@ private:
     std::string m_manifestXml;
     std::vector<uint8_t> m_payload;
     WhsTrailer m_trailer;
+    bool m_hasMd5Trailer = true;
 };
 
 } // namespace KCD2

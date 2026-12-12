@@ -33,6 +33,7 @@ x86/
 SaveGames/
 saves/
 test_saves/
+ps5_test/
 Reversing/
 
 # Logs & Temp files
