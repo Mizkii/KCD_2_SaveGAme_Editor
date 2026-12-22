@@ -1140,22 +1140,6 @@ namespace KCD2SaveEditor.UI.ViewModels
 
 
 
-                    if (_handle != IntPtr.Zero)
-
-
-
-                    {
-
-
-
-                        NativeMethods.kcd2_save_set_quest_status(_handle, q.Id, "Active");
-
-
-
-                    }
-
-
-
                 }
 
 
@@ -1228,46 +1212,6 @@ namespace KCD2SaveEditor.UI.ViewModels
 
 
 
-                    if (_handle != IntPtr.Zero)
-
-
-
-                    {
-
-
-
-                        string nativeStatus = status switch
-
-
-
-                        {
-
-
-
-                            "abgeschlossen" => "Done",
-
-
-
-                            "fehlgeschlagen" => "Failed",
-
-
-
-                            _ => "Active"
-
-
-
-                        };
-
-
-
-                        NativeMethods.kcd2_save_set_quest_status(_handle, SelectedQuest.Id, nativeStatus);
-
-
-
-                    }
-
-
-
                     IsDirty = true;
 
 
@@ -1309,22 +1253,6 @@ namespace KCD2SaveEditor.UI.ViewModels
 
 
                     SelectedQuest.Stage = SelectedQuest.MaxStage;
-
-
-
-                    if (_handle != IntPtr.Zero)
-
-
-
-                    {
-
-
-
-                        NativeMethods.kcd2_save_set_quest_status(_handle, SelectedQuest.Id, "Done");
-
-
-
-                    }
 
 
 
@@ -12189,6 +12117,7 @@ namespace KCD2SaveEditor.UI.ViewModels
 
 
             LoadQuestsFromSave();
+            MarkQuestStatusesSaved();
             if (NativeMethods.kcd2_save_get_uint32_prop(_handle, "RaczekSwordReforged", out uint rzVal) == Kcd2Result.Ok)
             {
                 _isRaczekSwordReforged = (rzVal > 0);
@@ -12508,41 +12437,8 @@ namespace KCD2SaveEditor.UI.ViewModels
 
             SaveQuestsToSave();
 
-
-
-
-
-
-
-            foreach (var item in InventoryItems)
-
-
-
-            {
-
-
-
-                if (item.ItemId.Equals("5ef63059-322e-4e1b-abe8-926e100c770e", StringComparison.OrdinalIgnoreCase))
-
-
-
-                    continue;
-
-
-
-
-
-
-
-                var native = item.ToNativeItem();
-
-
-
-                NativeMethods.kcd2_save_set_inventory_item(_handle, in native);
-
-
-
-            }
+            // Item edits are already written by OnInventoryItemChanged. Do not rewrite every item here:
+            // the core reports out-of-range conditions as 1.0, so that would overwrite untouched items.
 
 
 
@@ -12594,6 +12490,7 @@ namespace KCD2SaveEditor.UI.ViewModels
 
 
 
+            MarkQuestStatusesSaved();
             SyncXboxWgsContainer(SaveFilePath);
 
 
@@ -15305,10 +15202,6 @@ namespace KCD2SaveEditor.UI.ViewModels
                 q.Objectives.Add(new QuestObjectiveViewModel(obj.de, obj.en, obj.isDone, obj.isActive, () =>
                 {
                     q.UpdateStageFromObjectives();
-                    if (_handle != IntPtr.Zero)
-                    {
-                        NativeMethods.kcd2_save_set_quest_status(_handle, q.Id, q.Status);
-                    }
                     IsDirty = true;
                 }, obj.uiKey));
             }
@@ -15859,10 +15752,6 @@ namespace KCD2SaveEditor.UI.ViewModels
                             () =>
                             {
                                 dynamicQ.UpdateStageFromObjectives();
-                                if (_handle != IntPtr.Zero)
-                                {
-                                    NativeMethods.kcd2_save_set_quest_status(_handle, dynamicQ.Id, dynamicQ.Status);
-                                }
                                 IsDirty = true;
                             }));
                         Quests.Add(dynamicQ);
@@ -15878,34 +15767,33 @@ namespace KCD2SaveEditor.UI.ViewModels
             }
         }
 
+        // Writes only quests the user changed. The UI status is a lossy, localized view of the
+        // save value (e.g. "Available_noMarker" -> "verfügbar"), so it must never be written back as is.
         private void SaveQuestsToSave()
-
-
-
         {
-
-
-
             if (_handle == IntPtr.Zero) return;
 
-
-
             foreach (var q in Quests)
-
-
-
             {
+                if (!q.HasUnsavedStatus) continue;
 
-
-
-                NativeMethods.kcd2_save_set_quest_status(_handle, q.Id, q.Status);
-
-
-
+                string? nativeStatus = q.Status switch
+                {
+                    "aktiv" => "Active",
+                    "abgeschlossen" => "Done",
+                    "fehlgeschlagen" => "Failed",
+                    _ => null
+                };
+                if (nativeStatus != null)
+                {
+                    NativeMethods.kcd2_save_set_quest_status(_handle, q.Id, nativeStatus);
+                }
             }
+        }
 
-
-
+        private void MarkQuestStatusesSaved()
+        {
+            foreach (var q in Quests) q.MarkStatusSaved();
         }
 
 
