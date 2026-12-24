@@ -98,6 +98,7 @@ namespace KCD2SaveEditor.UI.ViewModels
         private string _locationEn = string.Empty;
         private string? _locationKey;
         private string _status = "aktiv"; // "aktiv", "abgeschlossen", "fehlgeschlagen"
+        private string _savedStatus;
         private int _stage = 1;
         private int _maxStage = 1;
         private string _region = "Trosecko"; // "Trosecko", "Kutnohorsko"
@@ -131,6 +132,7 @@ namespace KCD2SaveEditor.UI.ViewModels
             _locationDe = locationDe;
             _locationEn = locationEn;
             _status = status;
+            _savedStatus = status;
             _stage = stage;
             _maxStage = maxStage;
             _uiTitleKey = uiTitleKey;
@@ -279,6 +281,11 @@ namespace KCD2SaveEditor.UI.ViewModels
                 }
             }
         }
+
+        // True when Status differs from what the loaded save file holds.
+        public bool HasUnsavedStatus => _status != _savedStatus;
+
+        public void MarkStatusSaved() => _savedStatus = _status;
 
         public int Stage
         {
